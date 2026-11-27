@@ -243,49 +243,57 @@ const getVertexMerge = (
   const closed = element.polygon || isValidPolygon(element.points);
   const vertices = closed ? element.points.slice(0, -1) : element.points;
   const selected = new Set(
-    editor.selectedPointsIndices.map((index) =>
-      closed && index === vertices.length ? 0 : index,
-    ),
+    editor.selectedPointsIndices
+      .map((index) => (closed && index === vertices.length ? 0 : index))
+      .filter((index) => index >= 0 && index < vertices.length),
   );
 
-  // The closing point is an alias for the first vertex. Keep enough
-  // unselected vertices for the merged shape to remain editable.
-  if (selected.size < 2 || vertices.length - selected.size < (closed ? 2 : 1)) {
+  if (selected.size === vertices.length) {
     return null;
   }
-
-  let x = 0;
-  let y = 0;
-  for (const index of selected) {
-    const vertex = vertices[index];
-    if (!vertex) {
-      return null;
-    }
-    x += vertex[0];
-    y += vertex[1];
-  }
-  const mergedVertex = pointFrom<LocalPoint>(
-    x / selected.size,
-    y / selected.size,
-  );
 
   const points: LocalPoint[] = [];
   const selectedPointsIndices: number[] = [];
 
+  // Merge each contiguous run along the contour. Groups on opposite sides of
+  // a narrow channel can be close on screen but must keep separate vertices.
   vertices.forEach((vertex, index) => {
     if (!selected.has(index)) {
       points.push(vertex);
       return;
     }
-    // Keep one occurrence per run so separated parts of the outline meet
-    // at the same position while retaining their original edge order.
-    const previousIndex =
-      index === 0 && closed ? vertices.length - 1 : index - 1;
-    if (!selected.has(previousIndex)) {
+
+    const previous = index === 0 && closed ? vertices.length - 1 : index - 1;
+    if (selected.has(previous)) {
+      return;
+    }
+
+    let x = vertex[0];
+    let y = vertex[1];
+    let count = 1;
+    let next = index + 1;
+    if (closed) {
+      next %= vertices.length;
+    }
+
+    while (next < vertices.length && selected.has(next)) {
+      x += vertices[next][0];
+      y += vertices[next][1];
+      count++;
+      next = closed ? (next + 1) % vertices.length : next + 1;
+    }
+
+    if (count === 1) {
+      points.push(vertex);
+    } else {
       selectedPointsIndices.push(points.length);
-      points.push(mergedVertex);
+      points.push(pointFrom<LocalPoint>(x / count, y / count));
     }
   });
+
+  if (!selectedPointsIndices.length || points.length < (closed ? 3 : 2)) {
+    return null;
+  }
 
   if (closed) {
     if (selectedPointsIndices[0] === 0) {

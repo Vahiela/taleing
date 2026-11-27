@@ -312,17 +312,17 @@ describe("Test Linear Elements", () => {
   });
 
   it.each([true, false])(
-    "merges polygon vertices from the context menu and supports undo (polygon=%s)",
+    "merges separate runs of polygon vertices independently and supports undo (polygon=%s)",
     (polygon) => {
       const points = [
         pointFrom<LocalPoint>(0, 0),
-        pointFrom<LocalPoint>(30, 0),
+        pointFrom<LocalPoint>(33, 0),
         pointFrom<LocalPoint>(60, 0),
         pointFrom<LocalPoint>(80, 40),
         pointFrom<LocalPoint>(60, 80),
         pointFrom<LocalPoint>(30, 100),
         pointFrom<LocalPoint>(0, 90),
-        pointFrom<LocalPoint>(-20, 40),
+        pointFrom<LocalPoint>(-21, 42),
         pointFrom<LocalPoint>(0, 0),
       ];
       const line = API.createElement({
@@ -351,7 +351,13 @@ describe("Test Linear Elements", () => {
       openMenuAtFirstVertex();
       expect(screen.queryByText("Merge vertices")).toBeNull();
 
-      // Box-select across the closing edge, then add a separate vertex.
+      Keyboard.withModifierKeys({ shift: true }, () => {
+        mouse.clickAt(200, 140);
+      });
+      openMenuAtFirstVertex();
+      expect(screen.queryByText("Merge vertices")).toBeNull();
+
+      // Box-select across the closing edge, then add a separate pair.
       mouse.downAt(80, 80);
       mouse.moveTo(120, 110);
       mouse.moveTo(160, 150);
@@ -361,6 +367,7 @@ describe("Test Linear Elements", () => {
       ]);
       Keyboard.withModifierKeys({ shift: true }, () => {
         mouse.clickAt(180, 180);
+        mouse.clickAt(150, 200);
       });
       openMenuAtFirstVertex();
       fireEvent.click(screen.getByText("Merge vertices"));
@@ -374,14 +381,13 @@ describe("Test Linear Elements", () => {
       expect(getWorldPoints()).toEqual([
         [180, 100],
         [200, 140],
-        [137.5, 130],
-        [150, 200],
+        [165, 190],
         [120, 190],
-        [137.5, 130],
+        [124, 114],
         [180, 100],
       ]);
       expect(h.state.selectedLinearElement?.selectedPointsIndices).toEqual([
-        2, 5,
+        2, 4,
       ]);
 
       Keyboard.undo();
