@@ -351,11 +351,16 @@ describe("Test Linear Elements", () => {
       openMenuAtFirstVertex();
       expect(screen.queryByText("Merge vertices")).toBeNull();
 
-      // Select a run across the closing edge and a separate vertex.
+      // Box-select across the closing edge, then add a separate vertex.
+      mouse.downAt(80, 80);
+      mouse.moveTo(120, 110);
+      mouse.moveTo(160, 150);
+      mouse.upAt(160, 150);
+      expect(h.state.selectedLinearElement?.selectedPointsIndices).toEqual([
+        0, 1, 7, 8,
+      ]);
       Keyboard.withModifierKeys({ shift: true }, () => {
-        mouse.clickAt(150, 100);
         mouse.clickAt(180, 180);
-        mouse.clickAt(100, 140);
       });
       openMenuAtFirstVertex();
       fireEvent.click(screen.getByText("Merge vertices"));

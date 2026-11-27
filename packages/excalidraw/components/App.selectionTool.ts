@@ -348,10 +348,11 @@ export class AppSelectionTool {
             selectedLinearElement: prevState.selectedLinearElement
               ? {
                   ...prevState.selectedLinearElement,
+                  // A press on empty space can start a vertex selection box.
+                  // Pointer-up exits the editor if it was only a click.
                   isEditing:
-                    !!hitElement &&
-                    hitElement.id ===
-                      this.app.state.selectedLinearElement?.elementId,
+                    !hitElement ||
+                    hitElement.id === prevState.selectedLinearElement.elementId,
                 }
               : null,
             selectedElementIds: prevState.selectedLinearElement
