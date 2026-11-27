@@ -345,8 +345,12 @@ const getVertexMerge = (
     return {
       editor,
       element,
-      points: closedSlit,
-      selectedPointsIndices: [0, closedSlit.length - 1],
+      points: closedSlit.points,
+      selectedPointsIndices:
+        closedSlit.capIndex === 0
+          ? [0, closedSlit.points.length - 1]
+          : [closedSlit.capIndex],
+      preserveStroke: true,
     };
   }
 
@@ -378,7 +382,9 @@ export const actionMergeVertices = register({
       return false;
     }
 
-    LinearElementEditor.replacePoints(merge.element, app.scene, merge.points);
+    LinearElementEditor.replacePoints(merge.element, app.scene, merge.points, {
+      preserveStroke: merge.preserveStroke,
+    });
 
     return {
       elements,

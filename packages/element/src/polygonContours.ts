@@ -13,6 +13,29 @@ import {
 
 import type { GlobalPoint, LocalPoint } from "@excalidraw/math";
 
+import type { ExcalidrawLinearElement } from "./types";
+
+export type PolygonStrokeSource = {
+  points: readonly LocalPoint[];
+  offset: LocalPoint;
+};
+
+export const getPolygonStrokeSource = (
+  element: ExcalidrawLinearElement,
+): PolygonStrokeSource | undefined => {
+  const source = element.customData?.taleingSlitStroke;
+  if (!Array.isArray(source?.points) || source.points.length < 4) {
+    return undefined;
+  }
+  const isPoint = (point: unknown): point is LocalPoint =>
+    Array.isArray(point) &&
+    point.length === 2 &&
+    point.every((coordinate) => Number.isFinite(coordinate));
+  return isPoint(source.offset) && source.points.every(isPoint)
+    ? source
+    : undefined;
+};
+
 const samePoint = (a: LocalPoint | GlobalPoint, b: LocalPoint | GlobalPoint) =>
   a[0] === b[0] && a[1] === b[1];
 
@@ -144,5 +167,16 @@ export const closePolygonSlit = (
     return null;
   }
 
-  return encodePolygonWithHole(outer.slice(0, -1), hole.slice(0, -1));
+  // Retain the original starting vertex when it survives. Making a new
+  // corner the origin would also move the native curve's endpoint tangents.
+  const keepStart = (ring: LocalPoint[]) => {
+    const start = ring.findIndex((point) => samePoint(point, vertices[0]));
+    return start > 0 ? [...ring.slice(start), ...ring.slice(0, start)] : ring;
+  };
+  const outerVertices = keepStart(outer.slice(0, -1));
+
+  return {
+    points: encodePolygonWithHole(outerVertices, keepStart(hole.slice(0, -1))),
+    capIndex: outerVertices.indexOf(exterior.cap),
+  };
 };

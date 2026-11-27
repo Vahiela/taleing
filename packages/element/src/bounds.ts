@@ -37,6 +37,7 @@ import {
   generateRoughOptions,
 } from "./shape";
 import { ShapeCache } from "./shape";
+import { getPolygonStrokeSource } from "./polygonContours";
 import { LinearElementEditor } from "./linearElementEditor";
 import { getBoundTextElement, getContainerElement } from "./textElement";
 import {
@@ -1183,6 +1184,7 @@ const generateLinearElementShape = (
       element.points,
       element.roundness,
       options,
+      getPolygonStrokeSource(element),
     );
     if (compound) {
       return compound;
@@ -1371,6 +1373,7 @@ export const getResizedElementAbsoluteCoords = (
 export const getElementPointsCoords = (
   element: ExcalidrawLinearElement,
   points: readonly (readonly [number, number])[],
+  strokeSource = getPolygonStrokeSource(element),
 ): Bounds => {
   // This might be computationally heavey
   const gen = rough.generator();
@@ -1381,6 +1384,7 @@ export const getElementPointsCoords = (
         points as readonly LocalPoint[],
         element.roundness,
         options,
+        strokeSource,
       )
     : null;
   const curve =

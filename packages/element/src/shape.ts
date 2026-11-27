@@ -73,9 +73,13 @@ import {
 import { shouldTestInside } from "./collision";
 import {
   encodePolygonWithHole,
+  getPolygonStrokeSource,
   getPolygonWithHole,
   samplePolygonContour,
 } from "./polygonContours";
+import { restorePolygonStroke } from "./polygonStroke";
+
+import type { PolygonStrokeSource } from "./polygonContours";
 
 import type {
   ExcalidrawElement,
@@ -686,6 +690,7 @@ export const generatePolygonWithHoleShape = (
   points: readonly LocalPoint[],
   roundness: ExcalidrawLinearElement["roundness"],
   options: Options,
+  source?: PolygonStrokeSource,
 ): Drawable | null => {
   const contours = getPolygonWithHole(points);
   if (!contours) {
@@ -694,19 +699,33 @@ export const generatePolygonWithHoleShape = (
 
   const rings = [contours.outer, contours.hole];
   const usePattern = options.fill && options.fillStyle !== "solid";
+  const drawOptions = {
+    ...options,
+    fill: usePattern ? undefined : options.fill,
+  };
+  const method = roundness ? "curve" : "polygon";
   const drawings = rings.map((ring) =>
-    generator[roundness ? "curve" : "polygon"](
-      ring as unknown as RoughPoint[],
-      { ...options, fill: usePattern ? undefined : options.fill },
-    ),
+    generator[method](ring as unknown as RoughPoint[], drawOptions),
   );
+  const restored = source
+    ? restorePolygonStroke(
+        source,
+        generator[method](
+          source.points as unknown as RoughPoint[],
+          drawOptions,
+        ),
+        rings,
+        drawings,
+        !!roundness,
+      )
+    : drawings;
 
-  const fillOps = drawings.flatMap((drawing) =>
+  const fillOps = restored.flatMap((drawing) =>
     drawing.sets
       .filter((set) => set.type === "fillPath")
       .flatMap((set) => set.ops),
   );
-  const strokeOps = drawings.flatMap((drawing) =>
+  const strokeOps = restored.flatMap((drawing) =>
     drawing.sets.filter((set) => set.type === "path").flatMap((set) => set.ops),
   );
 
@@ -1057,6 +1076,7 @@ const _generateElementShape = (
               points,
               element.roundness,
               options,
+              getPolygonStrokeSource(element),
             )
           : null;
       if (compoundShape) {

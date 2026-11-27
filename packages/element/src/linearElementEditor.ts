@@ -74,7 +74,11 @@ import { isArrowElement, isBindingElement, isElbowArrow } from "./typeChecks";
 import { ShapeCache, toggleLinePolygonState } from "./shape";
 
 import { getLockedLinearCursorAlignSize } from "./sizeHelpers";
-import { encodePolygonWithHole, getPolygonWithHole } from "./polygonContours";
+import {
+  encodePolygonWithHole,
+  getPolygonStrokeSource,
+  getPolygonWithHole,
+} from "./polygonContours";
 
 import { isLineElement } from "./typeChecks";
 
@@ -1679,6 +1683,7 @@ export class LinearElementEditor {
     element: NonDeleted<ExcalidrawLinearElement>,
     scene: Scene,
     points: readonly LocalPoint[],
+    options?: { preserveStroke?: boolean },
   ) {
     const {
       points: normalizedPoints,
@@ -1694,6 +1699,8 @@ export class LinearElementEditor {
       normalizedPoints,
       offsetX,
       offsetY,
+      undefined,
+      options,
     );
   }
 
@@ -1904,6 +1911,7 @@ export class LinearElementEditor {
       endBinding?: FixedPointBinding | null;
     },
     options?: {
+      preserveStroke?: boolean;
       isDragging?: boolean;
       zoom?: AppState["zoom"];
       sceneElementsMap?: NonDeletedSceneElementsMap;
@@ -1934,7 +1942,26 @@ export class LinearElementEditor {
       });
     } else {
       // TODO do we need to get precise coords here just to calc centers?
-      const nextCoords = getElementPointsCoords(element, nextPoints);
+      const source =
+        getPolygonStrokeSource(element) ??
+        (options?.preserveStroke
+          ? { points: element.points, offset: pointFrom<LocalPoint>(0, 0) }
+          : undefined);
+      const nextSource =
+        source && (options?.preserveStroke || offsetX || offsetY)
+          ? {
+              points: source.points,
+              offset: pointFrom<LocalPoint>(
+                source.offset[0] - offsetX,
+                source.offset[1] - offsetY,
+              ),
+            }
+          : source;
+      const nextCoords = getElementPointsCoords(
+        element,
+        nextPoints,
+        nextSource,
+      );
       const prevCoords = getElementPointsCoords(element, element.points);
       const nextCenterX = (nextCoords[0] + nextCoords[2]) / 2;
       const nextCenterY = (nextCoords[1] + nextCoords[3]) / 2;
@@ -1949,6 +1976,14 @@ export class LinearElementEditor {
       );
       scene.mutateElement(element, {
         ...otherUpdates,
+        ...(nextSource && (options?.preserveStroke || nextSource !== source)
+          ? {
+              customData: {
+                ...element.customData,
+                taleingSlitStroke: nextSource,
+              },
+            }
+          : {}),
         points: nextPoints,
         x: element.x + rotatedOffset[0],
         y: element.y + rotatedOffset[1],
