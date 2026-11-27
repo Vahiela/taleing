@@ -24,7 +24,7 @@ export const getPolygonStrokeSource = (
   element: ExcalidrawLinearElement,
 ): PolygonStrokeSource | undefined => {
   const source = element.customData?.taleingSlitStroke;
-  if (!Array.isArray(source?.points) || source.points.length < 4) {
+  if (!Array.isArray(source?.points) || source.points.length < 3) {
     return undefined;
   }
   const isPoint = (point: unknown): point is LocalPoint =>
@@ -39,37 +39,91 @@ export const getPolygonStrokeSource = (
 const samePoint = (a: LocalPoint | GlobalPoint, b: LocalPoint | GlobalPoint) =>
   a[0] === b[0] && a[1] === b[1];
 
-export const encodePolygonWithHole = <Point extends GlobalPoint | LocalPoint>(
-  outer: readonly Point[],
-  hole: readonly Point[],
-) => [...outer, outer[0], ...hole, hole[0], outer[0]];
+type Point = GlobalPoint | LocalPoint;
 
-// Store two closed contours in the existing points format. The doubled
-// bridge cancels under even-odd fill for readers of the original format.
-export const getPolygonWithHole = <Point extends GlobalPoint | LocalPoint>(
-  points: readonly Point[],
+export type PolygonContour<P extends Point> = {
+  /** Inclusive offsets into the stored path, including the closing vertex. */
+  start: number;
+  end: number;
+  points: P[];
+};
+
+export const encodePolygonContours = <P extends Point>(
+  contours: readonly (readonly P[])[],
 ) => {
+  const [outer, ...inner] = contours;
+  const points = [...outer, outer[0]];
+  for (const ring of inner) {
+    points.push(...ring, ring[0], outer[0]);
+  }
+  return points;
+};
+
+// Closed contours share the original points format. Each subsidiary contour
+// is reached from the first vertex and returns along that same invisible
+// bridge. The single-hole encoding in older Taleing drawings is a special
+// case of this layout.
+export const getPolygonContours = <P extends Point>(
+  points: readonly P[],
+): PolygonContour<P>[] | null => {
   if (points.length < 9 || !samePoint(points[0], points[points.length - 1])) {
     return null;
   }
 
-  const holeEnd = points.length - 2;
-  for (let outerEnd = 3; outerEnd <= holeEnd - 4; outerEnd++) {
-    const holeStart = outerEnd + 1;
-    if (
-      samePoint(points[0], points[outerEnd]) &&
-      samePoint(points[holeStart], points[holeEnd])
+  const contours: PolygonContour<P>[] = [];
+  const anchor = points[0];
+  let bridgeEnd = points.length - 1;
+  while (bridgeEnd >= 8) {
+    const end = bridgeEnd - 1;
+    let start = end - 3;
+    while (
+      start >= 4 &&
+      (!samePoint(points[start - 1], anchor) ||
+        !samePoint(points[start], points[end]))
     ) {
-      return {
-        outer: points.slice(0, holeStart),
-        hole: points.slice(holeStart, holeEnd + 1),
-        outerEnd,
-        holeStart,
-        holeEnd,
-      };
+      start--;
     }
+    if (start < 4) {
+      break;
+    }
+
+    contours.push({ start, end, points: points.slice(start, end + 1) });
+    bridgeEnd = start - 1;
   }
 
+  if (!contours.length) {
+    return null;
+  }
+
+  contours.push({
+    start: 0,
+    end: bridgeEnd,
+    points: points.slice(0, bridgeEnd + 1),
+  });
+  return contours.reverse();
+};
+
+export const getPolygonVertexIndex = (
+  contours: readonly PolygonContour<Point>[],
+  index: number,
+) => {
+  const contour = contours.find(
+    ({ start, end }) => index >= start && index <= end,
+  );
+  return contour ? (index === contour.end ? contour.start : index) : 0;
+};
+
+export const getPolygonSegmentIndex = (
+  contours: readonly PolygonContour<Point>[],
+  index: number,
+) => {
+  let offset = 0;
+  for (const { start, end } of contours) {
+    if (index >= start && index < end) {
+      return offset + index - start;
+    }
+    offset += end - start;
+  }
   return null;
 };
 
@@ -176,7 +230,8 @@ export const closePolygonSlit = (
   const outerVertices = keepStart(outer.slice(0, -1));
 
   return {
-    points: encodePolygonWithHole(outerVertices, keepStart(hole.slice(0, -1))),
+    outer: outerVertices,
+    inner: keepStart(hole.slice(0, -1)),
     capIndex: outerVertices.indexOf(exterior.cap),
   };
 };

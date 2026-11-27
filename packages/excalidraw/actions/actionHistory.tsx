@@ -5,7 +5,13 @@ import {
   MOBILE_ACTION_BUTTON_BG,
 } from "@excalidraw/common";
 
-import { CaptureUpdateAction } from "@excalidraw/element";
+import {
+  CaptureUpdateAction,
+  getPolygonStrokeSource,
+  isLineElement,
+  isNonDeletedElement,
+  LinearElementEditor,
+} from "@excalidraw/element";
 
 import { orderByFractionalIndex } from "@excalidraw/element";
 
@@ -48,6 +54,21 @@ const executeHistoryAction = (
     }
 
     const [nextElementsMap, nextAppState] = result;
+    const editor = nextAppState.selectedLinearElement;
+    const previousLine =
+      editor && app.scene.getNonDeletedElement(editor.elementId);
+    const nextLine = editor && nextElementsMap.get(editor.elementId);
+    const restoredPolygon =
+      editor?.isEditing &&
+      previousLine &&
+      nextLine &&
+      isNonDeletedElement(nextLine) &&
+      isLineElement(previousLine) &&
+      isLineElement(nextLine) &&
+      previousLine.points !== nextLine.points &&
+      (getPolygonStrokeSource(previousLine) || getPolygonStrokeSource(nextLine))
+        ? nextLine
+        : null;
 
     // order by fractional indices in case the map was accidently modified in the meantime
     const nextElements = orderByFractionalIndex(
@@ -55,7 +76,17 @@ const executeHistoryAction = (
     );
 
     return {
-      appState: nextAppState,
+      appState: restoredPolygon
+        ? {
+            ...nextAppState,
+            // Undo or redo can change which vertex a stored index refers to.
+            selectedLinearElement: new LinearElementEditor(
+              restoredPolygon,
+              nextElementsMap,
+              true,
+            ),
+          }
+        : nextAppState,
       elements: nextElements,
       captureUpdate: CaptureUpdateAction.NEVER,
     };

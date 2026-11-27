@@ -33,7 +33,7 @@ import type { Mutable } from "@excalidraw/common/utility-types";
 
 import {
   ELBOW_ARROW_CORNER_RADIUS,
-  generatePolygonWithHoleShape,
+  generatePolygonShape,
   generateRoughOptions,
 } from "./shape";
 import { ShapeCache } from "./shape";
@@ -1179,7 +1179,7 @@ const generateLinearElementShape = (
   const generator = rough.generator();
   const options = generateRoughOptions(element);
   if (isLineElement(element)) {
-    const compound = generatePolygonWithHoleShape(
+    const compound = generatePolygonShape(
       generator,
       element.points,
       element.roundness,
@@ -1349,7 +1349,7 @@ export const getResizedElementAbsoluteCoords = (
     const gen = rough.generator();
     const options = { ...generateRoughOptions(element), fill: undefined };
     const compound = isLineElement(element)
-      ? generatePolygonWithHoleShape(gen, points, element.roundness, options)
+      ? generatePolygonShape(gen, points, element.roundness, options)
       : null;
     const curve =
       compound ??
@@ -1379,7 +1379,7 @@ export const getElementPointsCoords = (
   const gen = rough.generator();
   const options = { ...generateRoughOptions(element), fill: undefined };
   const compound = isLineElement(element)
-    ? generatePolygonWithHoleShape(
+    ? generatePolygonShape(
         gen,
         points as readonly LocalPoint[],
         element.roundness,

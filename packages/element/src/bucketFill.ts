@@ -43,8 +43,9 @@ import {
 } from "./typeChecks";
 import { isPathALoop } from "./utils";
 import {
-  encodePolygonWithHole,
-  getPolygonWithHole,
+  encodePolygonContours,
+  getPolygonContours,
+  getPolygonSegmentIndex,
   samplePolygonContour,
 } from "./polygonContours";
 
@@ -349,12 +350,13 @@ export const getLinearElementCenterline = (
   // uses) so the boundary follows what's actually on screen instead of
   // cutting corners along the raw polyline
   const contours = isLineElement(element)
-    ? getPolygonWithHole(element.points)
+    ? getPolygonContours(element.points)
     : null;
   const localPoints = contours
-    ? encodePolygonWithHole(
-        samplePolygonContour(contours.outer, !!element.roundness).slice(0, -1),
-        samplePolygonContour(contours.hole, !!element.roundness).slice(0, -1),
+    ? encodePolygonContours(
+        contours.map(({ points }) =>
+          samplePolygonContour(points, !!element.roundness).slice(0, -1),
+        ),
       )
     : element.roundness && element.points.length > 2
     ? (pointsOnBezierCurves(
@@ -380,11 +382,11 @@ const lineElementIdealSegments = (
   elementsMap: ElementsMap,
 ): LineSegment<GlobalPoint>[] => {
   const points = getLinearElementCenterline(element, elementsMap);
-  const contours = getPolygonWithHole(points);
+  const contours = getPolygonContours(points);
   return points
     .slice(1)
     .flatMap((point, index) =>
-      index === contours?.outerEnd || index === contours?.holeEnd
+      contours && getPolygonSegmentIndex(contours, index) === null
         ? []
         : [lineSegment(points[index], point)],
     );

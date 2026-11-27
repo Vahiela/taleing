@@ -1,8 +1,9 @@
 import {
   isElbowArrow,
   closePolygonSlit,
-  encodePolygonWithHole,
-  getPolygonWithHole,
+  encodePolygonContours,
+  getPolygonContours,
+  getPolygonVertexIndex,
   isLinearElement,
   isLineElement,
   isValidPolygon,
@@ -304,70 +305,69 @@ const getVertexMerge = (
       .filter((index) => index >= 0 && index < vertices.length),
   );
 
-  const contours = getPolygonWithHole(element.points);
-  if (contours) {
-    const outerSelection = new Set<number>();
-    const holeSelection = new Set<number>();
-    for (const index of selected) {
-      if (index < contours.holeStart) {
-        outerSelection.add(index === contours.outerEnd ? 0 : index);
-      } else {
-        holeSelection.add(
-          index === contours.holeEnd ? 0 : index - contours.holeStart,
-        );
+  const contours = closed ? getPolygonContours(element.points) : null;
+  if (closed) {
+    // Work on real contours only. The storage bridges are display aliases,
+    // so a later edit can close another slit on any contour.
+    const rings = contours ?? [
+      { start: 0, end: vertices.length, points: [...vertices, vertices[0]] },
+    ];
+    const selectedVertices = contours
+      ? new Set(
+          Array.from(selected, (index) =>
+            getPolygonVertexIndex(contours, index),
+          ),
+        )
+      : selected;
+    const addedRings: LocalPoint[][] = [];
+    const selectedPointsIndices: number[] = [];
+    let nextStart = 0;
+    const nextRings = rings.map(({ start, end, points }) => {
+      const contourSelection = new Set<number>();
+      for (const index of selectedVertices) {
+        if (index >= start && index < end) {
+          contourSelection.add(index - start);
+        }
       }
-    }
+      const ring = points.slice(0, -1);
+      const slit = closePolygonSlit(ring, contourSelection);
+      const merge = slit ? null : mergeVertexRuns(ring, contourSelection, true);
+      const nextRing = slit?.outer ?? merge?.points ?? ring;
+      const selectedIndices = slit
+        ? [slit.capIndex]
+        : merge?.selectedPointsIndices ?? [];
+      if (slit) {
+        addedRings.push(slit.inner);
+      }
+      for (const index of selectedIndices) {
+        selectedPointsIndices.push(nextStart + index);
+        if (index === 0) {
+          selectedPointsIndices.push(nextStart + nextRing.length);
+        }
+      }
+      nextStart += nextRing.length + (start === 0 ? 1 : 2);
+      return nextRing;
+    });
 
-    const outer = contours.outer.slice(0, -1);
-    const hole = contours.hole.slice(0, -1);
-    const outerMerge = mergeVertexRuns(outer, outerSelection, true);
-    const holeMerge = mergeVertexRuns(hole, holeSelection, true);
-    if (!outerMerge && !holeMerge) {
+    if (!selectedPointsIndices.length) {
       return null;
     }
 
-    const nextOuter = outerMerge?.points ?? outer;
-    return {
-      editor,
-      element,
-      points: encodePolygonWithHole(nextOuter, holeMerge?.points ?? hole),
-      selectedPointsIndices: [
-        ...(outerMerge?.selectedPointsIndices ?? []),
-        ...(holeMerge?.selectedPointsIndices ?? []).map(
-          (index) => index + nextOuter.length + 1,
-        ),
-      ],
-    };
-  }
-
-  const closedSlit = closed ? closePolygonSlit(vertices, selected) : null;
-  if (closedSlit) {
-    return {
-      editor,
-      element,
-      points: closedSlit.points,
-      selectedPointsIndices:
-        closedSlit.capIndex === 0
-          ? [0, closedSlit.points.length - 1]
-          : [closedSlit.capIndex],
-      preserveStroke: true,
-    };
-  }
-
-  const merge = mergeVertexRuns(vertices, selected, closed);
-  if (!merge) {
-    return null;
-  }
-  const { points, selectedPointsIndices } = merge;
-
-  if (closed) {
-    if (selectedPointsIndices[0] === 0) {
-      selectedPointsIndices.push(points.length);
+    const points = encodePolygonContours([...nextRings, ...addedRings]);
+    // Selection is stored by point index. If the anchor moved, select its
+    // visible copies too, but never treat them as extra vertices.
+    if (selectedPointsIndices.includes(0)) {
+      getPolygonContours(points)
+        ?.slice(1)
+        .forEach(({ end }) => {
+          selectedPointsIndices.push(end + 1);
+        });
     }
-    points.push(points[0]);
+    return { editor, element, points, selectedPointsIndices };
   }
 
-  return { editor, element, points, selectedPointsIndices };
+  const merge = mergeVertexRuns(vertices, selected, false);
+  return merge ? { editor, element, ...merge } : null;
 };
 
 export const actionMergeVertices = register({
@@ -383,7 +383,7 @@ export const actionMergeVertices = register({
     }
 
     LinearElementEditor.replacePoints(merge.element, app.scene, merge.points, {
-      preserveStroke: merge.preserveStroke,
+      preserveStroke: true,
     });
 
     return {

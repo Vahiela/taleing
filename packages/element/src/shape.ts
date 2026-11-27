@@ -72,9 +72,9 @@ import {
 } from "./bounds";
 import { shouldTestInside } from "./collision";
 import {
-  encodePolygonWithHole,
+  encodePolygonContours,
   getPolygonStrokeSource,
-  getPolygonWithHole,
+  getPolygonContours,
   samplePolygonContour,
 } from "./polygonContours";
 import { restorePolygonStroke } from "./polygonStroke";
@@ -685,40 +685,55 @@ export const getFreedrawFillPolygon = (element: ExcalidrawFreeDrawElement) => {
   return polygon;
 };
 
-export const generatePolygonWithHoleShape = (
+export const generatePolygonShape = (
   generator: RoughGenerator,
   points: readonly LocalPoint[],
   roundness: ExcalidrawLinearElement["roundness"],
   options: Options,
   source?: PolygonStrokeSource,
 ): Drawable | null => {
-  const contours = getPolygonWithHole(points);
-  if (!contours) {
+  const contours = getPolygonContours(points);
+  const originalGeometry =
+    source &&
+    points.length === source.points.length &&
+    points.every(
+      ([x, y], index) =>
+        x === source.points[index][0] + source.offset[0] &&
+        y === source.points[index][1] + source.offset[1],
+    );
+  const reference = originalGeometry ? undefined : source;
+  if (!contours && !reference) {
     return null;
   }
 
-  const rings = [contours.outer, contours.hole];
-  const usePattern = options.fill && options.fillStyle !== "solid";
+  const rings = contours?.map(({ points }) => points) ?? [points];
+  const usePattern = contours && options.fill && options.fillStyle !== "solid";
   const drawOptions = {
     ...options,
     fill: usePattern ? undefined : options.fill,
   };
-  const method = roundness ? "curve" : "polygon";
+  const method = roundness
+    ? "curve"
+    : contours || options.fill
+    ? "polygon"
+    : "linearPath";
   const drawings = rings.map((ring) =>
     generator[method](ring as unknown as RoughPoint[], drawOptions),
   );
-  const restored = source
+  const restored = reference
     ? restorePolygonStroke(
-        source,
-        generator[method](
-          source.points as unknown as RoughPoint[],
-          drawOptions,
-        ),
+        generator,
+        reference,
         rings,
         drawings,
         !!roundness,
+        drawOptions,
       )
     : drawings;
+
+  if (!contours) {
+    return restored[0];
+  }
 
   const fillOps = restored.flatMap((drawing) =>
     drawing.sets
@@ -735,7 +750,7 @@ export const generatePolygonWithHoleShape = (
         rings
           .map((ring) => {
             const segments = roundness
-              ? curveCatmullRomCubicApproxPoints(ring)!.map(
+              ? curveCatmullRomCubicApproxPoints([...ring])!.map(
                   ([, a, b, end]) =>
                     `C ${a.join(" ")} ${b.join(" ")} ${end.join(" ")}`,
                 )
@@ -749,7 +764,7 @@ export const generatePolygonWithHoleShape = (
 
   return {
     shape: "path",
-    options: drawings[0].options,
+    options: { ...drawings[0].options, fill: options.fill },
     sets: [
       ...pattern,
       ...(fillOps.length ? [{ type: "fillPath" as const, ops: fillOps }] : []),
@@ -785,7 +800,7 @@ export const generateLinearCollisionShape = (
         : [pointFrom<LocalPoint>(0, 0)];
 
       const contours =
-        element.type === "line" ? getPolygonWithHole(points) : null;
+        element.type === "line" ? getPolygonContours(points) : null;
       if (contours) {
         const rotate = (x: number, y: number) => {
           const point = pointRotateRads(
@@ -795,7 +810,7 @@ export const generateLinearCollisionShape = (
           );
           return [point[0] - element.x, point[1] - element.y];
         };
-        return [contours.outer, contours.hole].flatMap((ring) => {
+        return contours.flatMap(({ points: ring }) => {
           const ops: Op[] = element.roundness
             ? generator.curve(ring as unknown as RoughPoint[], options).sets[0]
                 .ops
@@ -1071,7 +1086,7 @@ const _generateElementShape = (
 
       const compoundShape =
         element.type === "line"
-          ? generatePolygonWithHoleShape(
+          ? generatePolygonShape(
               generator,
               points,
               element.roundness,
@@ -1311,14 +1326,12 @@ export const getElementShape = <Point extends GlobalPoint | LocalPoint>(
       const [, , , , cx, cy] = getElementAbsoluteCoords(element, elementsMap);
 
       const contours =
-        element.type === "line" ? getPolygonWithHole(element.points) : null;
+        element.type === "line" ? getPolygonContours(element.points) : null;
       if (contours && shouldTestInside(element)) {
-        const outline = encodePolygonWithHole(
-          samplePolygonContour(contours.outer, !!element.roundness).slice(
-            0,
-            -1,
+        const outline = encodePolygonContours(
+          contours.map(({ points }) =>
+            samplePolygonContour(points, !!element.roundness).slice(0, -1),
           ),
-          samplePolygonContour(contours.hole, !!element.roundness).slice(0, -1),
         );
         return {
           type: "polygon",

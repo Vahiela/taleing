@@ -75,9 +75,11 @@ import { ShapeCache, toggleLinePolygonState } from "./shape";
 
 import { getLockedLinearCursorAlignSize } from "./sizeHelpers";
 import {
-  encodePolygonWithHole,
+  encodePolygonContours,
   getPolygonStrokeSource,
-  getPolygonWithHole,
+  getPolygonContours,
+  getPolygonSegmentIndex,
+  getPolygonVertexIndex,
 } from "./polygonContours";
 
 import { isLineElement } from "./typeChecks";
@@ -841,19 +843,21 @@ export class LinearElementEditor {
     );
 
     const contours = isLineElement(element)
-      ? getPolygonWithHole(element.points)
+      ? getPolygonContours(element.points)
       : null;
     let index = 0;
     const midpoints: (GlobalPoint | null)[] = [];
     while (index < points.length - 1) {
+      const segmentIndex = contours
+        ? getPolygonSegmentIndex(contours, index)
+        : index;
       if (
-        index === contours?.outerEnd ||
-        index === contours?.holeEnd ||
+        segmentIndex === null ||
         LinearElementEditor.isSegmentTooShort(
           element,
           element.points[index],
           element.points[index + 1],
-          contours && index > contours.outerEnd ? index - 1 : index,
+          segmentIndex,
           appState.zoom,
           elementsMap,
         )
@@ -1015,12 +1019,15 @@ export class LinearElementEditor {
       "Only linears built out of either segments or curves are supported",
     );
     const contours = isLineElement(element)
-      ? getPolygonWithHole(element.points)
+      ? getPolygonContours(element.points)
       : null;
-    const segmentIndex =
-      contours && index > contours.holeStart ? index - 2 : index - 1;
+    const segmentIndex = contours
+      ? getPolygonSegmentIndex(contours, index - 1)
+      : index - 1;
     invariant(
-      segmentIndex >= 0 && segmentIndex < lines.length + curves.length,
+      segmentIndex !== null &&
+        segmentIndex >= 0 &&
+        segmentIndex < lines.length + curves.length,
       "Invalid segment index while calculating mid point",
     );
     if (lines.length) {
@@ -1118,7 +1125,7 @@ export class LinearElementEditor {
     } else if (
       event.altKey &&
       appState.selectedLinearElement?.isEditing &&
-      !(isLineElement(element) && getPolygonWithHole(element.points))
+      !(isLineElement(element) && getPolygonContours(element.points))
     ) {
       if (linearElementEditor.lastUncommittedPoint == null) {
         scene.mutateElement(element, {
@@ -1300,7 +1307,7 @@ export class LinearElementEditor {
 
     if (
       !event.altKey ||
-      (isLineElement(element) && getPolygonWithHole(points))
+      (isLineElement(element) && getPolygonContours(points))
     ) {
       if (lastPoint === lastUncommittedPoint) {
         LinearElementEditor.deletePoints(element, app, [points.length - 1]);
@@ -1605,31 +1612,20 @@ export class LinearElementEditor {
     pointIndices: readonly number[],
   ) {
     const contours = isLineElement(element)
-      ? getPolygonWithHole(element.points)
+      ? getPolygonContours(element.points)
       : null;
     if (contours) {
-      const selected = new Set(pointIndices);
-      if (
-        selected.has(contours.outerEnd) ||
-        selected.has(element.points.length - 1)
-      ) {
-        selected.add(0);
-      }
-      if (selected.has(contours.holeEnd)) {
-        selected.add(contours.holeStart);
-      }
-
-      const outer = contours.outer
-        .slice(0, -1)
-        .filter((_, index) => !selected.has(index));
-      const hole = contours.hole
-        .slice(0, -1)
-        .filter((_, index) => !selected.has(contours.holeStart + index));
-      if (outer.length >= 3 && hole.length >= 3) {
+      const selected = new Set(
+        pointIndices.map((index) => getPolygonVertexIndex(contours, index)),
+      );
+      const rings = contours.map(({ start, points }) =>
+        points.slice(0, -1).filter((_, index) => !selected.has(start + index)),
+      );
+      if (rings.every((ring) => ring.length >= 3)) {
         LinearElementEditor.replacePoints(
           element,
           app.scene,
-          encodePolygonWithHole(outer, hole),
+          encodePolygonContours(rings),
         );
       }
       return;
@@ -1720,16 +1716,14 @@ export class LinearElementEditor {
   ) {
     const { points } = element;
 
-    const contours = isLineElement(element) ? getPolygonWithHole(points) : null;
+    const contours = isLineElement(element) ? getPolygonContours(points) : null;
     if (contours) {
-      const groups = [
-        [0, contours.outerEnd, points.length - 1],
-        [contours.holeStart, contours.holeEnd],
-      ];
+      const groups = contours.map(({ start, end }) => [start, end]);
+      groups[0].push(...contours.slice(1).map(({ end }) => end + 1));
       for (const group of groups) {
-        const movedIndex = group.find((index) => pointUpdates.has(index));
-        if (movedIndex !== undefined) {
-          const update = pointUpdates.get(movedIndex)!;
+        const moved = group.find((index) => pointUpdates.has(index));
+        if (moved !== undefined) {
+          const update = pointUpdates.get(moved)!;
           group.forEach((index) => pointUpdates.set(index, update));
         }
       }
@@ -1942,13 +1936,14 @@ export class LinearElementEditor {
       });
     } else {
       // TODO do we need to get precise coords here just to calc centers?
+      const previousSource = getPolygonStrokeSource(element);
       const source =
-        getPolygonStrokeSource(element) ??
+        previousSource ??
         (options?.preserveStroke
           ? { points: element.points, offset: pointFrom<LocalPoint>(0, 0) }
           : undefined);
       const nextSource =
-        source && (options?.preserveStroke || offsetX || offsetY)
+        source && (offsetX || offsetY)
           ? {
               points: source.points,
               offset: pointFrom<LocalPoint>(
@@ -1976,7 +1971,7 @@ export class LinearElementEditor {
       );
       scene.mutateElement(element, {
         ...otherUpdates,
-        ...(nextSource && (options?.preserveStroke || nextSource !== source)
+        ...(nextSource && nextSource !== previousSource
           ? {
               customData: {
                 ...element.customData,

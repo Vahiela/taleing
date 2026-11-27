@@ -28,7 +28,7 @@ import {
 import type { GlobalPoint, LocalPoint } from "@excalidraw/math";
 
 import {
-  getPolygonWithHole,
+  getPolygonContours,
   hasBoundingBox,
   isPointInElement,
   wrapText,
@@ -467,7 +467,7 @@ describe("Test Linear Elements", () => {
       });
       fireEvent.click(screen.getByText("Merge vertices"));
 
-      const contours = getPolygonWithHole(polygon().points);
+      const contours = getPolygonContours(polygon().points);
       expect(contours).not.toBeNull();
       expect(polygon().roundness).toEqual(line.roundness);
       expect(contains(310, 520)).toBe(true);
@@ -502,22 +502,166 @@ describe("Test Linear Elements", () => {
         h.scene.getNonDeletedElementsMap(),
         h.state,
       );
-      expect(midpoints[contours!.outerEnd]).toBeNull();
-      expect(midpoints[contours!.holeEnd]).toBeNull();
+      expect(midpoints[contours![0].end]).toBeNull();
+      expect(midpoints[contours![1].end]).toBeNull();
 
       // Moving the cap must move its duplicate endpoints together.
       mouse.downAt(267, 590);
       mouse.moveTo(267, 610);
       mouse.upAt(267, 610);
-      expect(getPolygonWithHole(polygon().points)).not.toBeNull();
+      expect(getPolygonContours(polygon().points)).not.toBeNull();
       expect(contains(310, 520)).toBe(true);
       Keyboard.undo();
       Keyboard.undo();
       expect(polygon().points).toEqual(originalPoints);
-      expect(getPolygonWithHole(polygon().points)).toBeNull();
+      expect(getPolygonContours(polygon().points)).toBeNull();
       expect(contains(310, 520)).toBe(false);
     },
   );
+
+  it("closes two slits on the same polygon and undoes each merge exactly", () => {
+    const worldPoints = [
+      [100, 100],
+      [475, 100],
+      [900, 100],
+      [900, 260],
+      [900, 320],
+      [730, 320],
+      [680, 320],
+      [680, 240],
+      [490, 240],
+      [490, 470],
+      [680, 470],
+      [680, 360],
+      [730, 360],
+      [900, 360],
+      [900, 505],
+      [900, 700],
+      [490, 700],
+      [100, 700],
+      [100, 510],
+      [100, 445],
+      [250, 445],
+      [310, 445],
+      [310, 510],
+      [420, 510],
+      [420, 285],
+      [310, 285],
+      [310, 405],
+      [250, 405],
+      [100, 405],
+      [100, 270],
+      [100, 100],
+    ];
+    const line = API.createElement({
+      type: "line",
+      x: 100,
+      y: 100,
+      width: 800,
+      height: 600,
+      points: worldPoints.map(([x, y]) =>
+        pointFrom<LocalPoint>(x - 100, y - 100),
+      ),
+      polygon: true,
+      backgroundColor: "#ffc9c9",
+      fillStyle: "solid",
+      strokeColor: "#e03131",
+      roughness: 1,
+      roundness: { type: ROUNDNESS.PROPORTIONAL_RADIUS },
+    });
+    const polygon = () => h.elements[0] as ExcalidrawLinearElement;
+    const snapshot = (element: ExcalidrawLinearElement) => ({
+      position: [element.x, element.y, element.width, element.height],
+      points: element.points,
+      customData: element.customData,
+      drawing: ShapeCache.generateElementShape(element, null),
+    });
+    const original = snapshot(line);
+
+    API.setElements([line]);
+    mouse.clickAt(100, 100);
+    Keyboard.withModifierKeys({ ctrl: true }, () =>
+      Keyboard.keyPress(KEYS.ENTER),
+    );
+
+    const contains = (x: number, y: number) =>
+      isPointInElement(
+        pointFrom(x, y),
+        polygon(),
+        h.scene.getNonDeletedElementsMap(),
+      );
+    const merge = (first: [number, number], ...others: [number, number][]) => {
+      mouse.clickAt(...first);
+      Keyboard.withModifierKeys({ shift: true }, () => {
+        others.forEach((point) => mouse.clickAt(...point));
+      });
+      fireEvent.contextMenu(interactiveCanvas, {
+        button: 2,
+        clientX: first[0],
+        clientY: first[1],
+      });
+      fireEvent.click(screen.getByText("Merge vertices"));
+    };
+
+    expect(contains(820, 340)).toBe(false);
+    expect(contains(190, 425)).toBe(false);
+
+    merge([900, 320], [730, 320], [730, 360], [900, 360]);
+    expect(contains(820, 340)).toBe(true);
+    expect(contains(190, 425)).toBe(false);
+    expect(contains(585, 345)).toBe(false);
+    const firstMerge = snapshot(polygon());
+    const firstContours = getPolygonContours(firstMerge.points)!;
+    expect(firstContours).toHaveLength(2);
+
+    merge([100, 445], [250, 445], [250, 405], [100, 405]);
+    expect(contains(820, 340)).toBe(true);
+    expect(contains(190, 425)).toBe(true);
+    expect(contains(585, 345)).toBe(false);
+    expect(contains(365, 375)).toBe(false);
+    const secondMerge = snapshot(polygon());
+    const secondContours = getPolygonContours(secondMerge.points)!;
+    expect(secondContours).toHaveLength(3);
+    expect(secondContours[1].points).toEqual(firstContours[1].points);
+
+    const path = (state: typeof firstMerge) =>
+      state.drawing[0].sets.find((set) => set.type === "path")!.ops;
+    const firstOuterLength = firstContours[0].points.length;
+    const secondOuterLength = secondContours[0].points.length;
+    const oldHoleLength = firstContours[1].points.length * 2;
+    expect(
+      path(secondMerge).slice(
+        secondOuterLength * 2,
+        secondOuterLength * 2 + oldHoleLength,
+      ),
+    ).toEqual(
+      path(firstMerge).slice(
+        firstOuterLength * 2,
+        firstOuterLength * 2 + oldHoleLength,
+      ),
+    );
+
+    const getJoinStroke = (state: typeof firstMerge, outerLength: number) => {
+      const cap = state.points.findIndex(([x, y]) => x === 800 && y === 240);
+      expect(cap).toBeGreaterThan(0);
+      return [0, outerLength].flatMap((offset) =>
+        path(state).slice(offset + cap, offset + cap + 2),
+      );
+    };
+    expect(getJoinStroke(secondMerge, secondOuterLength)).toEqual(
+      getJoinStroke(firstMerge, firstOuterLength),
+    );
+
+    Keyboard.undo();
+    expect(snapshot(polygon())).toEqual(firstMerge);
+    expect(h.state.selectedLinearElement?.selectedPointsIndices).toBeNull();
+    Keyboard.undo();
+    expect(snapshot(polygon())).toEqual(original);
+    Keyboard.redo();
+    expect(snapshot(polygon())).toEqual(firstMerge);
+    Keyboard.redo();
+    expect(snapshot(polygon())).toEqual(secondMerge);
+  });
 
   it("should allow editing an arrow from the context menu when its bound text appears earlier in the elements array", () => {
     const arrow = createTwoPointerLinearElement("arrow");
