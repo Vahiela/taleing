@@ -42,6 +42,11 @@ import {
   isValidPolygon,
 } from "./typeChecks";
 import { isPathALoop } from "./utils";
+import {
+  encodePolygonWithHole,
+  getPolygonWithHole,
+  samplePolygonContour,
+} from "./polygonContours";
 
 import type { Point } from "points-on-curve";
 
@@ -343,17 +348,24 @@ export const getLinearElementCenterline = (
   // points — sample that same fit (curveToBezier is what roughjs' curve op
   // uses) so the boundary follows what's actually on screen instead of
   // cutting corners along the raw polyline
-  const localPoints =
-    element.roundness && element.points.length > 2
-      ? (pointsOnBezierCurves(
-          curveToBezier(element.points as unknown as Point[]),
-          // near-exact adaptive subdivision (the lib default); the sample
-          // count is then bounded by the RDP pass below, which is the
-          // actual fidelity knob
-          0.15,
-          BUCKET_FILL_CURVE_MAX_DEVIATION,
-        ) as unknown as readonly LocalPoint[])
-      : element.points;
+  const contours = isLineElement(element)
+    ? getPolygonWithHole(element.points)
+    : null;
+  const localPoints = contours
+    ? encodePolygonWithHole(
+        samplePolygonContour(contours.outer, !!element.roundness).slice(0, -1),
+        samplePolygonContour(contours.hole, !!element.roundness).slice(0, -1),
+      )
+    : element.roundness && element.points.length > 2
+    ? (pointsOnBezierCurves(
+        curveToBezier(element.points as unknown as Point[]),
+        // near-exact adaptive subdivision (the lib default); the sample
+        // count is then bounded by the RDP pass below, which is the
+        // actual fidelity knob
+        0.15,
+        BUCKET_FILL_CURVE_MAX_DEVIATION,
+      ) as unknown as readonly LocalPoint[])
+    : element.points;
   return localPoints.map((point) =>
     pointRotateRads(
       pointFrom<GlobalPoint>(element.x + point[0], element.y + point[1]),
@@ -368,7 +380,14 @@ const lineElementIdealSegments = (
   elementsMap: ElementsMap,
 ): LineSegment<GlobalPoint>[] => {
   const points = getLinearElementCenterline(element, elementsMap);
-  return points.slice(1).map((point, i) => lineSegment(points[i], point));
+  const contours = getPolygonWithHole(points);
+  return points
+    .slice(1)
+    .flatMap((point, index) =>
+      index === contours?.outerEnd || index === contours?.holeEnd
+        ? []
+        : [lineSegment(points[index], point)],
+    );
 };
 
 /**

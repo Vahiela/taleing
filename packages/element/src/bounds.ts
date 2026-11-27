@@ -31,7 +31,11 @@ import type {
 import type { AppState } from "@excalidraw/excalidraw/types";
 import type { Mutable } from "@excalidraw/common/utility-types";
 
-import { ELBOW_ARROW_CORNER_RADIUS, generateRoughOptions } from "./shape";
+import {
+  ELBOW_ARROW_CORNER_RADIUS,
+  generatePolygonWithHoleShape,
+  generateRoughOptions,
+} from "./shape";
 import { ShapeCache } from "./shape";
 import { LinearElementEditor } from "./linearElementEditor";
 import { getBoundTextElement, getContainerElement } from "./textElement";
@@ -1173,6 +1177,17 @@ const generateLinearElementShape = (
 ): Drawable => {
   const generator = rough.generator();
   const options = generateRoughOptions(element);
+  if (isLineElement(element)) {
+    const compound = generatePolygonWithHoleShape(
+      generator,
+      element.points,
+      element.roundness,
+      options,
+    );
+    if (compound) {
+      return compound;
+    }
+  }
 
   const method = (() => {
     if (element.roundness) {
@@ -1330,12 +1345,15 @@ export const getResizedElementAbsoluteCoords = (
   } else {
     // Line
     const gen = rough.generator();
-    const curve = !element.roundness
-      ? gen.linearPath(
-          points as [number, number][],
-          generateRoughOptions(element),
-        )
-      : gen.curve(points as [number, number][], generateRoughOptions(element));
+    const options = { ...generateRoughOptions(element), fill: undefined };
+    const compound = isLineElement(element)
+      ? generatePolygonWithHoleShape(gen, points, element.roundness, options)
+      : null;
+    const curve =
+      compound ??
+      (!element.roundness
+        ? gen.linearPath(points as [number, number][], options)
+        : gen.curve(points as [number, number][], options));
 
     const ops = getCurvePathOps(curve);
     bounds = getMinMaxXYFromCurvePathOps(ops);
@@ -1356,13 +1374,20 @@ export const getElementPointsCoords = (
 ): Bounds => {
   // This might be computationally heavey
   const gen = rough.generator();
+  const options = { ...generateRoughOptions(element), fill: undefined };
+  const compound = isLineElement(element)
+    ? generatePolygonWithHoleShape(
+        gen,
+        points as readonly LocalPoint[],
+        element.roundness,
+        options,
+      )
+    : null;
   const curve =
-    element.roundness == null
-      ? gen.linearPath(
-          points as [number, number][],
-          generateRoughOptions(element),
-        )
-      : gen.curve(points as [number, number][], generateRoughOptions(element));
+    compound ??
+    (element.roundness == null
+      ? gen.linearPath(points as [number, number][], options)
+      : gen.curve(points as [number, number][], options));
   const ops = getCurvePathOps(curve);
   const [minX, minY, maxX, maxY] = getMinMaxXYFromCurvePathOps(ops);
   return [

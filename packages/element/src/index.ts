@@ -61,6 +61,7 @@ export * from "./arrowEndpointText";
 export * from "./binding";
 export * from "./bounds";
 export * from "./bucketFill";
+export * from "./polygonContours";
 export * from "./collision";
 export * from "./cut";
 export * from "./comparisons";

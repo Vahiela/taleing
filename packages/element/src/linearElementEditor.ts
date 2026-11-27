@@ -74,6 +74,7 @@ import { isArrowElement, isBindingElement, isElbowArrow } from "./typeChecks";
 import { ShapeCache, toggleLinePolygonState } from "./shape";
 
 import { getLockedLinearCursorAlignSize } from "./sizeHelpers";
+import { encodePolygonWithHole, getPolygonWithHole } from "./polygonContours";
 
 import { isLineElement } from "./typeChecks";
 
@@ -835,15 +836,20 @@ export class LinearElementEditor {
       elementsMap,
     );
 
+    const contours = isLineElement(element)
+      ? getPolygonWithHole(element.points)
+      : null;
     let index = 0;
     const midpoints: (GlobalPoint | null)[] = [];
     while (index < points.length - 1) {
       if (
+        index === contours?.outerEnd ||
+        index === contours?.holeEnd ||
         LinearElementEditor.isSegmentTooShort(
           element,
           element.points[index],
           element.points[index + 1],
-          index,
+          contours && index > contours.outerEnd ? index - 1 : index,
           appState.zoom,
           elementsMap,
         )
@@ -1004,18 +1010,22 @@ export class LinearElementEditor {
         (lines.length > 0 && curves.length === 0),
       "Only linears built out of either segments or curves are supported",
     );
+    const contours = isLineElement(element)
+      ? getPolygonWithHole(element.points)
+      : null;
+    const segmentIndex =
+      contours && index > contours.holeStart ? index - 2 : index - 1;
     invariant(
-      lines.length + curves.length >= index,
+      segmentIndex >= 0 && segmentIndex < lines.length + curves.length,
       "Invalid segment index while calculating mid point",
     );
-
     if (lines.length) {
-      const segment = lines[index - 1];
+      const segment = lines[segmentIndex];
       return pointCenter(segment[0], segment[1]);
     }
 
     if (curves.length) {
-      const segment = curves[index - 1];
+      const segment = curves[segmentIndex];
       return curvePointAtLength(segment, 0.5);
     }
 
@@ -1101,7 +1111,11 @@ export class LinearElementEditor {
         segmentMidpoint,
         elementsMap,
       );
-    } else if (event.altKey && appState.selectedLinearElement?.isEditing) {
+    } else if (
+      event.altKey &&
+      appState.selectedLinearElement?.isEditing &&
+      !(isLineElement(element) && getPolygonWithHole(element.points))
+    ) {
       if (linearElementEditor.lastUncommittedPoint == null) {
         scene.mutateElement(element, {
           points: [
@@ -1280,7 +1294,10 @@ export class LinearElementEditor {
     const { points } = element;
     const lastPoint = points[points.length - 1];
 
-    if (!event.altKey) {
+    if (
+      !event.altKey ||
+      (isLineElement(element) && getPolygonWithHole(points))
+    ) {
       if (lastPoint === lastUncommittedPoint) {
         LinearElementEditor.deletePoints(element, app, [points.length - 1]);
       }
@@ -1583,6 +1600,37 @@ export class LinearElementEditor {
     app: AppClassProperties,
     pointIndices: readonly number[],
   ) {
+    const contours = isLineElement(element)
+      ? getPolygonWithHole(element.points)
+      : null;
+    if (contours) {
+      const selected = new Set(pointIndices);
+      if (
+        selected.has(contours.outerEnd) ||
+        selected.has(element.points.length - 1)
+      ) {
+        selected.add(0);
+      }
+      if (selected.has(contours.holeEnd)) {
+        selected.add(contours.holeStart);
+      }
+
+      const outer = contours.outer
+        .slice(0, -1)
+        .filter((_, index) => !selected.has(index));
+      const hole = contours.hole
+        .slice(0, -1)
+        .filter((_, index) => !selected.has(contours.holeStart + index));
+      if (outer.length >= 3 && hole.length >= 3) {
+        LinearElementEditor.replacePoints(
+          element,
+          app.scene,
+          encodePolygonWithHole(outer, hole),
+        );
+      }
+      return;
+    }
+
     const isUncommittedPoint =
       app.state.selectedLinearElement?.isEditing &&
       app.state.selectedLinearElement?.lastUncommittedPoint ===
@@ -1665,8 +1713,21 @@ export class LinearElementEditor {
   ) {
     const { points } = element;
 
-    // if polygon, move start and end points together
-    if (isLineElement(element) && element.polygon) {
+    const contours = isLineElement(element) ? getPolygonWithHole(points) : null;
+    if (contours) {
+      const groups = [
+        [0, contours.outerEnd, points.length - 1],
+        [contours.holeStart, contours.holeEnd],
+      ];
+      for (const group of groups) {
+        const movedIndex = group.find((index) => pointUpdates.has(index));
+        if (movedIndex !== undefined) {
+          const update = pointUpdates.get(movedIndex)!;
+          group.forEach((index) => pointUpdates.set(index, update));
+        }
+      }
+    } else if (isLineElement(element) && element.polygon) {
+      // Move the duplicate closing point with the polygon's start point.
       const firstPointUpdate = pointUpdates.get(0);
       const lastPointUpdate = pointUpdates.get(points.length - 1);
 

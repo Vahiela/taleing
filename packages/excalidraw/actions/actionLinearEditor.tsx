@@ -1,5 +1,8 @@
 import {
   isElbowArrow,
+  closePolygonSlit,
+  encodePolygonWithHole,
+  getPolygonWithHole,
   isLinearElement,
   isLineElement,
   isValidPolygon,
@@ -219,44 +222,18 @@ export const actionTogglePolygon = register({
   },
 });
 
-const getVertexMerge = (
-  appState: Readonly<AppState>,
-  app: AppClassProperties,
+const mergeVertexRuns = (
+  vertices: readonly LocalPoint[],
+  selected: ReadonlySet<number>,
+  closed: boolean,
 ) => {
-  const editor = appState.selectedLinearElement;
-  if (
-    appState.viewModeEnabled ||
-    !editor?.isEditing ||
-    editor.isDragging ||
-    editor.lastUncommittedPoint ||
-    !editor.selectedPointsIndices ||
-    editor.selectedPointsIndices.length < 2
-  ) {
-    return null;
-  }
-
-  const element = app.scene.getNonDeletedElement(editor.elementId);
-  if (!element || !isLineElement(element) || element.locked) {
-    return null;
-  }
-
-  const closed = element.polygon || isValidPolygon(element.points);
-  const vertices = closed ? element.points.slice(0, -1) : element.points;
-  const selected = new Set(
-    editor.selectedPointsIndices
-      .map((index) => (closed && index === vertices.length ? 0 : index))
-      .filter((index) => index >= 0 && index < vertices.length),
-  );
-
-  if (selected.size === vertices.length) {
+  if (selected.size < 2 || selected.size === vertices.length) {
     return null;
   }
 
   const points: LocalPoint[] = [];
   const selectedPointsIndices: number[] = [];
 
-  // Merge each contiguous run along the contour. Groups on opposite sides of
-  // a narrow channel can be close on screen but must keep separate vertices.
   vertices.forEach((vertex, index) => {
     if (!selected.has(index)) {
       points.push(vertex);
@@ -294,6 +271,90 @@ const getVertexMerge = (
   if (!selectedPointsIndices.length || points.length < (closed ? 3 : 2)) {
     return null;
   }
+
+  return { points, selectedPointsIndices };
+};
+
+const getVertexMerge = (
+  appState: Readonly<AppState>,
+  app: AppClassProperties,
+) => {
+  const editor = appState.selectedLinearElement;
+  if (
+    appState.viewModeEnabled ||
+    !editor?.isEditing ||
+    editor.isDragging ||
+    editor.lastUncommittedPoint ||
+    !editor.selectedPointsIndices ||
+    editor.selectedPointsIndices.length < 2
+  ) {
+    return null;
+  }
+
+  const element = app.scene.getNonDeletedElement(editor.elementId);
+  if (!element || !isLineElement(element) || element.locked) {
+    return null;
+  }
+
+  const closed = element.polygon || isValidPolygon(element.points);
+  const vertices = closed ? element.points.slice(0, -1) : element.points;
+  const selected = new Set(
+    editor.selectedPointsIndices
+      .map((index) => (closed && index === vertices.length ? 0 : index))
+      .filter((index) => index >= 0 && index < vertices.length),
+  );
+
+  const contours = getPolygonWithHole(element.points);
+  if (contours) {
+    const outerSelection = new Set<number>();
+    const holeSelection = new Set<number>();
+    for (const index of selected) {
+      if (index < contours.holeStart) {
+        outerSelection.add(index === contours.outerEnd ? 0 : index);
+      } else {
+        holeSelection.add(
+          index === contours.holeEnd ? 0 : index - contours.holeStart,
+        );
+      }
+    }
+
+    const outer = contours.outer.slice(0, -1);
+    const hole = contours.hole.slice(0, -1);
+    const outerMerge = mergeVertexRuns(outer, outerSelection, true);
+    const holeMerge = mergeVertexRuns(hole, holeSelection, true);
+    if (!outerMerge && !holeMerge) {
+      return null;
+    }
+
+    const nextOuter = outerMerge?.points ?? outer;
+    return {
+      editor,
+      element,
+      points: encodePolygonWithHole(nextOuter, holeMerge?.points ?? hole),
+      selectedPointsIndices: [
+        ...(outerMerge?.selectedPointsIndices ?? []),
+        ...(holeMerge?.selectedPointsIndices ?? []).map(
+          (index) => index + nextOuter.length + 1,
+        ),
+      ],
+    };
+  }
+
+  const closedSlit = closed ? closePolygonSlit(vertices, selected) : null;
+  if (closedSlit) {
+    return {
+      editor,
+      element,
+      points: closedSlit,
+      selectedPointsIndices: [0, closedSlit.length - 1],
+    };
+  }
+
+  const merge = mergeVertexRuns(vertices, selected, closed);
+  if (!merge) {
+    return null;
+  }
+  const { points, selectedPointsIndices } = merge;
 
   if (closed) {
     if (selectedPointsIndices[0] === 0) {

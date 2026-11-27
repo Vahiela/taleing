@@ -27,7 +27,12 @@ import {
 
 import type { GlobalPoint, LocalPoint } from "@excalidraw/math";
 
-import { hasBoundingBox, wrapText } from "../src";
+import {
+  getPolygonWithHole,
+  hasBoundingBox,
+  isPointInElement,
+  wrapText,
+} from "../src";
 import * as textElementUtils from "../src/textElement";
 import { getBoundTextElementPosition, getBoundTextMaxWidth } from "../src";
 import { LinearElementEditor } from "../src";
@@ -396,6 +401,94 @@ describe("Test Linear Elements", () => {
       );
     },
   );
+
+  it("closes a slit between two selected edge runs and preserves the hole", () => {
+    const worldPoints = [
+      [160, 160],
+      [780, 160],
+      [780, 640],
+      [420, 640],
+      [290, 598],
+      [345, 490],
+      [392, 410],
+      [560, 410],
+      [560, 250],
+      [350, 250],
+      [350, 380],
+      [300, 480],
+      [244, 582],
+      [160, 520],
+      [160, 160],
+    ];
+    const line = API.createElement({
+      type: "line",
+      x: 160,
+      y: 160,
+      points: worldPoints.map(([x, y]) =>
+        pointFrom<LocalPoint>(x - 160, y - 160),
+      ),
+      polygon: true,
+      backgroundColor: "#ffc9c9",
+      fillStyle: "solid",
+      roughness: 0,
+      roundness: { type: ROUNDNESS.PROPORTIONAL_RADIUS },
+    });
+    const originalPoints = line.points;
+    API.setElements([line]);
+    mouse.clickAt(160, 160);
+    Keyboard.withModifierKeys({ ctrl: true }, () =>
+      Keyboard.keyPress(KEYS.ENTER),
+    );
+    const polygon = () => h.elements[0] as ExcalidrawLinearElement;
+    const contains = (x: number, y: number) =>
+      isPointInElement(
+        pointFrom(x, y),
+        polygon(),
+        h.scene.getNonDeletedElementsMap(),
+      );
+
+    expect(contains(310, 520)).toBe(false);
+    expect(contains(450, 340)).toBe(false);
+
+    mouse.clickAt(290, 598);
+    Keyboard.withModifierKeys({ shift: true }, () => {
+      mouse.clickAt(345, 490);
+      mouse.clickAt(300, 480);
+      mouse.clickAt(244, 582);
+    });
+    fireEvent.contextMenu(interactiveCanvas, {
+      button: 2,
+      clientX: 290,
+      clientY: 598,
+    });
+    fireEvent.click(screen.getByText("Merge vertices"));
+
+    const contours = getPolygonWithHole(polygon().points);
+    expect(contours).not.toBeNull();
+    expect(polygon().roundness).toEqual(line.roundness);
+    expect(contains(310, 520)).toBe(true);
+    expect(contains(450, 340)).toBe(false);
+
+    const midpoints = LinearElementEditor.getEditorMidPoints(
+      polygon(),
+      h.scene.getNonDeletedElementsMap(),
+      h.state,
+    );
+    expect(midpoints[contours!.outerEnd]).toBeNull();
+    expect(midpoints[contours!.holeEnd]).toBeNull();
+
+    // Moving the cap must move its duplicate endpoints together.
+    mouse.downAt(267, 590);
+    mouse.moveTo(267, 610);
+    mouse.upAt(267, 610);
+    expect(getPolygonWithHole(polygon().points)).not.toBeNull();
+    expect(contains(310, 520)).toBe(true);
+    Keyboard.undo();
+    Keyboard.undo();
+    expect(polygon().points).toEqual(originalPoints);
+    expect(getPolygonWithHole(polygon().points)).toBeNull();
+    expect(contains(310, 520)).toBe(false);
+  });
 
   it("should allow editing an arrow from the context menu when its bound text appears earlier in the elements array", () => {
     const arrow = createTwoPointerLinearElement("arrow");

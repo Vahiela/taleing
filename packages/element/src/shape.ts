@@ -12,6 +12,7 @@ import {
 } from "@excalidraw/utils/shape";
 
 import {
+  curveCatmullRomCubicApproxPoints,
   pointFrom,
   pointDistance,
   type LocalPoint,
@@ -70,6 +71,11 @@ import {
   getElementAbsoluteCoords,
 } from "./bounds";
 import { shouldTestInside } from "./collision";
+import {
+  encodePolygonWithHole,
+  getPolygonWithHole,
+  samplePolygonContour,
+} from "./polygonContours";
 
 import type {
   ExcalidrawElement,
@@ -81,7 +87,7 @@ import type {
   Arrowhead,
 } from "./types";
 
-import type { Drawable, Options } from "roughjs/bin/core";
+import type { Drawable, Op, Options } from "roughjs/bin/core";
 import type { Point as RoughPoint } from "roughjs/bin/geometry";
 
 export class ShapeCache {
@@ -675,6 +681,64 @@ export const getFreedrawFillPolygon = (element: ExcalidrawFreeDrawElement) => {
   return polygon;
 };
 
+export const generatePolygonWithHoleShape = (
+  generator: RoughGenerator,
+  points: readonly LocalPoint[],
+  roundness: ExcalidrawLinearElement["roundness"],
+  options: Options,
+): Drawable | null => {
+  const contours = getPolygonWithHole(points);
+  if (!contours) {
+    return null;
+  }
+
+  const rings = [contours.outer, contours.hole];
+  const usePattern = options.fill && options.fillStyle !== "solid";
+  const drawings = rings.map((ring) =>
+    generator[roundness ? "curve" : "polygon"](
+      ring as unknown as RoughPoint[],
+      { ...options, fill: usePattern ? undefined : options.fill },
+    ),
+  );
+
+  const fillOps = drawings.flatMap((drawing) =>
+    drawing.sets
+      .filter((set) => set.type === "fillPath")
+      .flatMap((set) => set.ops),
+  );
+  const strokeOps = drawings.flatMap((drawing) =>
+    drawing.sets.filter((set) => set.type === "path").flatMap((set) => set.ops),
+  );
+
+  // Build a single pattern for the whole region so it respects the hole.
+  const pattern = usePattern
+    ? generator.path(
+        rings
+          .map((ring) => {
+            const segments = roundness
+              ? curveCatmullRomCubicApproxPoints(ring)!.map(
+                  ([, a, b, end]) =>
+                    `C ${a.join(" ")} ${b.join(" ")} ${end.join(" ")}`,
+                )
+              : ring.slice(1).map((point) => `L ${point.join(" ")}`);
+            return [`M ${ring[0].join(" ")}`, ...segments, "Z"].join(" ");
+          })
+          .join(" "),
+        { ...options, stroke: "none" },
+      ).sets
+    : [];
+
+  return {
+    shape: "path",
+    options: drawings[0].options,
+    sets: [
+      ...pattern,
+      ...(fillOps.length ? [{ type: "fillPath" as const, ops: fillOps }] : []),
+      { type: "path", ops: strokeOps },
+    ],
+  };
+};
+
 export const generateLinearCollisionShape = (
   element: ExcalidrawLinearElement | ExcalidrawFreeDrawElement,
   elementsMap: ElementsMap,
@@ -700,6 +764,35 @@ export const generateLinearCollisionShape = (
       const points = element.points.length
         ? element.points
         : [pointFrom<LocalPoint>(0, 0)];
+
+      const contours =
+        element.type === "line" ? getPolygonWithHole(points) : null;
+      if (contours) {
+        const rotate = (x: number, y: number) => {
+          const point = pointRotateRads(
+            pointFrom<GlobalPoint>(element.x + x, element.y + y),
+            center,
+            element.angle,
+          );
+          return [point[0] - element.x, point[1] - element.y];
+        };
+        return [contours.outer, contours.hole].flatMap((ring) => {
+          const ops: Op[] = element.roundness
+            ? generator.curve(ring as unknown as RoughPoint[], options).sets[0]
+                .ops
+            : ring.map((point, index) => ({
+                op: index === 0 ? "move" : "lineTo",
+                data: [...point],
+              }));
+          return ops.map(({ op, data }) => {
+            const rotated = [];
+            for (let index = 0; index < data.length; index += 2) {
+              rotated.push(...rotate(data[index], data[index + 1]));
+            }
+            return { op, data: rotated };
+          });
+        });
+      }
 
       if (isElbowArrow(element)) {
         return generator.path(
@@ -957,6 +1050,19 @@ const _generateElementShape = (
         ? element.points
         : [pointFrom<LocalPoint>(0, 0)];
 
+      const compoundShape =
+        element.type === "line"
+          ? generatePolygonWithHoleShape(
+              generator,
+              points,
+              element.roundness,
+              options,
+            )
+          : null;
+      if (compoundShape) {
+        return [compoundShape];
+      }
+
       if (isElbowArrow(element)) {
         // NOTE (mtolmacs): Temporary fix for extremely big arrow shapes
         if (
@@ -1183,6 +1289,30 @@ export const getElementShape = <Point extends GlobalPoint | LocalPoint>(
     case "line": {
       const roughShape = ShapeCache.generateElementShape(element, null)[0];
       const [, , , , cx, cy] = getElementAbsoluteCoords(element, elementsMap);
+
+      const contours =
+        element.type === "line" ? getPolygonWithHole(element.points) : null;
+      if (contours && shouldTestInside(element)) {
+        const outline = encodePolygonWithHole(
+          samplePolygonContour(contours.outer, !!element.roundness).slice(
+            0,
+            -1,
+          ),
+          samplePolygonContour(contours.hole, !!element.roundness).slice(0, -1),
+        );
+        return {
+          type: "polygon",
+          data: polygonFromPoints(
+            outline.map((point) =>
+              pointRotateRads(
+                pointFrom<Point>(element.x + point[0], element.y + point[1]),
+                pointFrom(cx, cy),
+                element.angle,
+              ),
+            ),
+          ),
+        };
+      }
 
       return shouldTestInside(element)
         ? getClosedCurveShape<Point>(
