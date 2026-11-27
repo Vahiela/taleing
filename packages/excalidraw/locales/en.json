@@ -160,7 +160,8 @@
     },
     "lineEditor": {
       "edit": "Edit line",
-      "editArrow": "Edit arrow"
+      "editArrow": "Edit arrow",
+      "mergeVertices": "Merge vertices"
     },
     "polygon": {
       "breakPolygon": "Break polygon",

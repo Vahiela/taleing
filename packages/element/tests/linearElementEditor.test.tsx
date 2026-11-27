@@ -311,6 +311,81 @@ describe("Test Linear Elements", () => {
     expect(h.state.selectedLinearElement?.elementId).toEqual(h.elements[0].id);
   });
 
+  it.each([true, false])(
+    "merges polygon vertices from the context menu and supports undo (polygon=%s)",
+    (polygon) => {
+      const points = [
+        pointFrom<LocalPoint>(0, 0),
+        pointFrom<LocalPoint>(30, 0),
+        pointFrom<LocalPoint>(60, 0),
+        pointFrom<LocalPoint>(80, 40),
+        pointFrom<LocalPoint>(60, 80),
+        pointFrom<LocalPoint>(30, 100),
+        pointFrom<LocalPoint>(0, 90),
+        pointFrom<LocalPoint>(-20, 40),
+        pointFrom<LocalPoint>(0, 0),
+      ];
+      const line = API.createElement({
+        type: "line",
+        x: 120,
+        y: 100,
+        points,
+        polygon,
+        roughness: 0,
+      });
+      API.setElements([line]);
+      mouse.clickAt(120, 100);
+      Keyboard.withModifierKeys({ ctrl: true }, () => {
+        Keyboard.keyPress(KEYS.ENTER);
+      });
+      expect(h.state.selectedLinearElement?.isEditing).toBe(true);
+
+      const openMenuAtFirstVertex = () =>
+        fireEvent.contextMenu(interactiveCanvas, {
+          button: 2,
+          clientX: 120,
+          clientY: 100,
+        });
+
+      mouse.clickAt(120, 100);
+      openMenuAtFirstVertex();
+      expect(screen.queryByText("Merge vertices")).toBeNull();
+
+      // Select a run across the closing edge and a separate vertex.
+      Keyboard.withModifierKeys({ shift: true }, () => {
+        mouse.clickAt(150, 100);
+        mouse.clickAt(180, 180);
+        mouse.clickAt(100, 140);
+      });
+      openMenuAtFirstVertex();
+      fireEvent.click(screen.getByText("Merge vertices"));
+
+      const getWorldPoints = () =>
+        LinearElementEditor.getPointsGlobalCoordinates(
+          h.elements[0] as ExcalidrawLinearElement,
+          h.app.scene.getNonDeletedElementsMap(),
+        );
+
+      expect(getWorldPoints()).toEqual([
+        [180, 100],
+        [200, 140],
+        [137.5, 130],
+        [150, 200],
+        [120, 190],
+        [137.5, 130],
+        [180, 100],
+      ]);
+      expect(h.state.selectedLinearElement?.selectedPointsIndices).toEqual([
+        2, 5,
+      ]);
+
+      Keyboard.undo();
+      expect(getWorldPoints()).toEqual(
+        points.map(([x, y]) => [x + 120, y + 100]),
+      );
+    },
+  );
+
   it("should allow editing an arrow from the context menu when its bound text appears earlier in the elements array", () => {
     const arrow = createTwoPointerLinearElement("arrow");
 

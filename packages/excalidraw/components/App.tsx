@@ -276,6 +276,7 @@ import {
   actionBindText,
   actionUngroup,
   actionLink,
+  actionMergeVertices,
   actionToggleElementLock,
   actionToggleLinearEditor,
   actionToggleObjectsSnapMode,
@@ -11086,10 +11087,27 @@ class App extends React.Component<AppProps, AppState> {
     }
 
     const { x, y } = viewportCoordsToSceneCoords(pointer, this.state);
-    const element = this.getElementAtPosition(x, y, {
-      preferSelected: true,
-      includeLockedElements: true,
-    });
+    const editor = this.state.selectedLinearElement;
+    const editedElement =
+      editor?.isEditing && (editor.selectedPointsIndices?.length ?? 0) > 1
+        ? this.scene.getNonDeletedElement(editor.elementId)
+        : null;
+    const isHittingEditedVertex =
+      editedElement &&
+      isLineElement(editedElement) &&
+      LinearElementEditor.getPointIndexUnderCursor(
+        editedElement,
+        this.scene.getNonDeletedElementsMap(),
+        this.state.zoom,
+        x,
+        y,
+      ) >= 0;
+    const element = isHittingEditedVertex
+      ? editedElement
+      : this.getElementAtPosition(x, y, {
+          preferSelected: true,
+          includeLockedElements: true,
+        });
 
     const selectedElements = this.scene.getSelectedElements(this.state);
     const isHittingCommonBoundBox =
@@ -11312,6 +11330,11 @@ class App extends React.Component<AppProps, AppState> {
             actionBringToFront,
           ]
         : [];
+    const vertexActions = this.actionManager.isActionEnabled(
+      actionMergeVertices,
+    )
+      ? [actionMergeVertices]
+      : [];
 
     return [
       CONTEXT_MENU_SEPARATOR,
@@ -11344,6 +11367,7 @@ class App extends React.Component<AppProps, AppState> {
       actionFlipVertical,
       CONTEXT_MENU_SEPARATOR,
       actionToggleLinearEditor,
+      ...vertexActions,
       CONTEXT_MENU_SEPARATOR,
       actionLink,
       actionCopyElementLink,

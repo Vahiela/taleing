@@ -1607,19 +1607,7 @@ export class LinearElementEditor {
       );
     }
 
-    const {
-      points: normalizedPoints,
-      offsetX,
-      offsetY,
-    } = getNormalizedPoints({ points: nextPoints });
-
-    LinearElementEditor._updatePoints(
-      element,
-      app.scene,
-      normalizedPoints,
-      offsetX,
-      offsetY,
-    );
+    LinearElementEditor.replacePoints(element, app.scene, nextPoints);
   }
 
   static addPoints(
@@ -1636,11 +1624,21 @@ export class LinearElementEditor {
       );
     }
 
+    LinearElementEditor.replacePoints(element, scene, nextPoints);
+  }
+
+  static replacePoints(
+    element: NonDeleted<ExcalidrawLinearElement>,
+    scene: Scene,
+    points: readonly LocalPoint[],
+  ) {
     const {
       points: normalizedPoints,
       offsetX,
       offsetY,
-    } = getNormalizedPoints({ points: nextPoints });
+    } = getNormalizedPoints({
+      points,
+    });
 
     LinearElementEditor._updatePoints(
       element,

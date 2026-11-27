@@ -90,7 +90,10 @@ export { actionUnbindText, actionBindText } from "./actionBoundText";
 export { actionToggleWrap } from "./actionToggleWrap";
 export { actionLink } from "./actionLink";
 export { actionToggleElementLock } from "./actionElementLock";
-export { actionToggleLinearEditor } from "./actionLinearEditor";
+export {
+  actionMergeVertices,
+  actionToggleLinearEditor,
+} from "./actionLinearEditor";
 
 export { actionToggleSearchMenu } from "./actionToggleSearchMenu";
 
